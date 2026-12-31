@@ -1,0 +1,51 @@
+name: Preparar y probar la de Mac
+# Toma el juego armado (falta-envido-y-truco-mac-sin-firmar.zip, en un borrador de versión), le pone los permisos y la firma
+# básica, lo abre, juega un partido y deja falta-envido-y-truco-mac.zip en el mismo borrador. No tiene firma de Apple.
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'Etiqueta del borrador', required: true }
+permissions: { contents: write }
+jobs:
+  preparar:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', V: '${{ inputs.version }}' }
+    steps:
+      - name: Bajar, dar permisos y firmar
+        run: |
+          mkdir bajado listo && gh release download "$V" -p falta-envido-y-truco-mac-sin-firmar.zip -D bajado
+          ditto -x -k bajado/falta-envido-y-truco-mac-sin-firmar.zip listo && ls -la listo
+          APP="listo/Falta envido y truco.app"; ls -la "$APP/Contents" "$APP/Contents/MacOS" "$APP/Contents/PlugIns"
+          chmod -R u+rwX,go+rX "$APP"; chmod +x "$APP/Contents/MacOS/"*
+          xattr -cr "$APP"
+          find "$APP" -type f \( -name '*.dylib' -o -path '*/PlugIns/*.bundle' \) -print0 | while IFS= read -r -d '' f; do chmod +x "$f"; codesign --force -s - "$f"; done
+          codesign --force --deep -s - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          lipo -archs "$APP/Contents/MacOS/"*; plutil -p "$APP/Contents/Info.plist"
+          ditto -c -k --keepParent "$APP" falta-envido-y-truco-mac.zip; ls -la *.zip
+      - name: Guardar la firmada
+        uses: actions/upload-artifact@v4
+        with: { name: mac, path: falta-envido-y-truco-mac.zip, compression-level: 0, retention-days: 3 }
+  probar:
+    needs: preparar
+    strategy: { fail-fast: false, matrix: { donde: [macos-14, macos-15, macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.donde }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: mac }
+      - name: Abrir y jugar un partido
+        run: |
+          sw_vers; uname -m; system_profiler SPDisplaysDataType | head -20
+          mkdir prueba fotos && ditto -x -k falta-envido-y-truco-mac.zip prueba; APP="$PWD/prueba/Falta envido y truco.app"
+          codesign --verify --deep --strict "$APP" && echo "firma sana"
+          xattr -w com.apple.quarantine "0081;00000000;Safari;" "$APP"; spctl -a -vv "$APP" || true; xattr -dr com.apple.quarantine "$APP"
+          EXE="$APP/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$APP/Contents/Info.plist")"
+          correr() { local log="$1"; shift; "$EXE" -probar "$@" -logFile "$PWD/$log" & local p=$!; ( sleep 420; kill -9 $p 2>/dev/null ) & local g=$!; wait $p; local c=$?; kill $g 2>/dev/null; echo "== $log salió $c"; grep -E 'TRUCO|Exception|DllNotFound|Crash' "$log" | cut -c1-240 | head -30; return $c; }
+          correr sin-pantalla.log -batchmode -nographics; A=$?
+          correr con-pantalla.log -screen-fullscreen 0 -screen-width 1280 -screen-height 720 -fotos "$PWD/fotos"; B=$?
+          ls -la fotos; [ $A = 0 ] && [ $B = 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'fotos-${{ matrix.donde }}', path: "fotos\n*.log", retention-days: 3 }
