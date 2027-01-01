@@ -1,0 +1,21 @@
+name: Mirar las letras en Mac
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'Etiqueta del borrador', required: true }
+permissions: { contents: write }
+jobs:
+  letras:
+    strategy: { fail-fast: false, matrix: { donde: [macos-15, macos-26], vez: [1, 2] } }
+    runs-on: ${{ matrix.donde }}
+    timeout-minutes: 20
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', V: '${{ inputs.version }}' }
+    steps:
+      - run: |
+          gh release download "$V" -p falta-envido-y-truco-mac.zip; mkdir prueba fotos; ditto -x -k falta-envido-y-truco-mac.zip prueba
+          APP="$PWD/prueba/Falta envido y truco.app"; EXE="$APP/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$APP/Contents/Info.plist")"
+          "$EXE" -probar -medir si -screen-fullscreen 0 -screen-width 1280 -screen-height 720 -logFile "$PWD/medir.log" & P=$!
+          for i in $(seq -w 1 60); do sleep 1; screencapture -x -t jpg "fotos/$i.jpg"; kill -0 $P 2>/dev/null || break; done; kill $P 2>/dev/null; grep TRUCO medir.log | cut -c1-200; ls fotos | wc -l
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'letras-${{ matrix.donde }}-${{ matrix.vez }}', path: "fotos\n*.log", retention-days: 3 }
