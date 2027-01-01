@@ -1,0 +1,24 @@
+name: Probar la conexión y las fotos en Mac
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'Etiqueta del borrador', required: true }
+permissions: { contents: write }
+jobs:
+  red:
+    strategy: { fail-fast: false, matrix: { donde: [macos-15, macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.donde }}
+    timeout-minutes: 20
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', V: '${{ inputs.version }}' }
+    steps:
+      - name: Abrir como cualquiera, con un sitio de mentira que anuncia otra versión
+        run: |
+          gh release download "$V" -p falta-envido-y-truco-mac.zip; mkdir prueba fotos; ditto -x -k falta-envido-y-truco-mac.zip prueba
+          APP="$PWD/prueba/Falta envido y truco.app"; EXE="$APP/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$APP/Contents/Info.plist")"
+          for l in libwebrtc.dylib PapiQuickjs.bundle PuertsCore.bundle; do python3 -c "import ctypes,sys; ctypes.CDLL(sys.argv[1]); print('carga bien', sys.argv[1].split('/')[-1])" "$APP/Contents/PlugIns/$l" || echo "NO CARGA $l"; done
+          "$EXE" -servidor "https://raw.githubusercontent.com/$GH_REPO/prueba" -screen-fullscreen 0 -screen-width 1280 -screen-height 720 -logFile "$PWD/normal.log" & P=$!
+          for i in 1 2 3 4 5; do sleep 12; screencapture -x "fotos/pantalla_$i.png" || echo "sin captura"; done; kill -0 $P && echo "sigue abierto"; kill $P; sleep 3
+          grep -iE "exception|DllNotFound" normal.log | head || true; ls -la fotos
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'red-${{ matrix.donde }}', path: "fotos\n*.log", retention-days: 3 }
